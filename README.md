@@ -14,17 +14,15 @@ data/private/   本地数据库与临时照片（自动创建，不进入 Git）
 
 ## 本地启动（PowerShell）
 
+先打开项目根目录下的 `config.local.ini`，在 `ak =` 和 `sk =` 后填写自己的华为云访问密钥。这个文件已被 Git 忽略，不能提交或发送给队友；队友各自复制 `config.example.ini` 为 `config.local.ini` 后填写自己的配置。环境变量如果存在，会优先于文件中的同名配置，供 ECS 部署使用。
+
 ```powershell
 cd D:\Codes\26autumn\CloudComputation\face-checkin
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-$env:HUAWEICLOUD_SDK_AK = "你的 AK"
-$env:HUAWEICLOUD_SDK_SK = "你的 SK"
-$env:FRS_REGION = "cn-north-4"
-$env:FRS_FACE_SET = "class_checkin"
 .\.venv\Scripts\python.exe -m backend.setup_frs
 .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
 ```
+
+当前电脑已经有 `.venv` 和依赖。队友首次克隆项目时需先执行 `python -m venv .venv`、`.\.venv\Scripts\python.exe -m pip install -r requirements.txt`，并创建自己的 `config.local.ini`。
 
 `backend.setup_frs` 只需对新的人脸库执行一次。如果该人脸库已存在，跳过此命令。浏览器打开 `http://127.0.0.1:8000`。在注册页面填写信息并上传单人照片；注册成功后可以登录、注销。签到页面无需登录，已登记照片应返回成功或已签到，未登记照片应返回未找到人员。登记照会临时写到 `data/private/` 供 SDK 上传，调用结束即删除；数据库保留 FRS 人脸 ID，不保存原图。
 

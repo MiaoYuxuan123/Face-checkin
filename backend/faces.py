@@ -1,6 +1,5 @@
 """Huawei Cloud FRS adapter; all face processing stays in the cloud service."""
 
-import os
 import tempfile
 from pathlib import Path
 
@@ -19,21 +18,25 @@ from huaweicloudsdkfrs.v2 import (
 )
 from huaweicloudsdkfrs.v2.region.frs_region import FrsRegion
 
+from backend.config import load_frs_settings
+
 
 class HuaweiFaces:
     def __init__(self, face_set_name=None, temp_dir=None):
-        self.face_set_name = face_set_name or os.getenv("FRS_FACE_SET", "class_checkin")
+        settings = load_frs_settings()
+        self.face_set_name = face_set_name or settings["face_set"]
         self.temp_dir = Path(temp_dir or "data/private")
         self.temp_dir.mkdir(parents=True, exist_ok=True)
-        ak = os.getenv("HUAWEICLOUD_SDK_AK")
-        sk = os.getenv("HUAWEICLOUD_SDK_SK")
+        ak = settings["ak"]
+        sk = settings["sk"]
         if not ak or not sk:
-            raise RuntimeError("请先设置 HUAWEICLOUD_SDK_AK 和 HUAWEICLOUD_SDK_SK")
-        region = os.getenv("FRS_REGION", "cn-north-4")
+            raise RuntimeError("请在 config.local.ini 中填写华为云 AK/SK，或设置同名环境变量")
+        self.match_threshold = settings["match_threshold"]
+        self.match_min_gap = settings["match_min_gap"]
         self.client = (
             FrsClient.new_builder(FrsClient)
             .with_credentials(BasicCredentials(ak, sk))
-            .with_region(FrsRegion.value_of(region))
+            .with_region(FrsRegion.value_of(settings["region"]))
             .build()
         )
 
@@ -82,11 +85,9 @@ class HuaweiFaces:
             if not faces:
                 return None, None
             best = faces[0]
-            threshold = float(os.getenv("FRS_MATCH_THRESHOLD", "0.93"))
-            gap = float(os.getenv("FRS_MATCH_MIN_GAP", "0.03"))
-            if best.similarity is None or best.similarity < threshold:
+            if best.similarity is None or best.similarity < self.match_threshold:
                 return None, best.similarity
-            if len(faces) > 1 and faces[1].similarity is not None and best.similarity - faces[1].similarity < gap:
+            if len(faces) > 1 and faces[1].similarity is not None and best.similarity - faces[1].similarity < self.match_min_gap:
                 return None, best.similarity
             return best.face_id, best.similarity
 
