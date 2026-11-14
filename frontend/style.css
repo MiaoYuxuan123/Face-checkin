@@ -33,4 +33,7 @@ input[type=file] { width: 100%; color: #45645c; font-size: 12px; font-weight: 40
 .text-button { border: 0; background: transparent; color: #136b53; font: inherit; font-weight: 700; cursor: pointer; }
 .records { display: grid; gap: 9px; }
 .record { display: flex; justify-content: space-between; padding: 12px; border: 1px solid #dde7e1; border-radius: 10px; background: white; font-size: 13px; }
+.record { align-items: center; gap: 8px; }
+.delete-button { border: 1px solid #c94835; border-radius: 7px; padding: 6px 9px; background: white; color: #b23626; font: inherit; cursor: pointer; white-space: nowrap; }
+.delete-button:disabled { opacity: .5; cursor: wait; }
 footer { padding: 24px; text-align: center; color: #9ab0a5; font-size: 11px; }

@@ -36,7 +36,7 @@ cd D:\Codes\26autumn\CloudComputation\face-checkin
 .\.venv\Scripts\python.exe -m backend.make_admin 用户名
 ```
 
-管理员重新打开或刷新“登录与记录”页，可查看已登记人员和全部签到记录。普通用户只能查看自己的记录。要截取数据库变化，可在注册、签到前后执行以下只读命令：
+管理员重新打开或刷新“登录与记录”页，可查看已登记人员和全部签到记录，并可在人员列表点击“删除录入”。确认后会先删除华为云 FRS 中对应的人脸特征，再删除本地账号、会话和签到记录；此操作不可撤销。普通用户只能查看自己的记录。要截取数据库变化，可在注册、签到前后执行以下只读命令：
 
 ```powershell
 .\.venv\Scripts\python.exe -c "import sqlite3; c=sqlite3.connect('data/private/checkin.sqlite3'); print('users=', c.execute('select count(*) from users').fetchone()[0]); print('checkins=', c.execute('select count(*) from checkins').fetchone()[0])"
@@ -44,6 +44,6 @@ cd D:\Codes\26autumn\CloudComputation\face-checkin
 
 ## 当前范围与下一步
 
-目前已接通前后端、注册录照、登录/注销、公开签到、个人及管理员记录查询。真实 FRS 调用需要有效 AK/SK、已开通 FRS 服务及人脸库。下一阶段加入活动管理、管理员照片维护、异步队列与限流，并在 ECS 上完成 HTTPS 部署。团队分工与接口约定见 [完整设计文档](docs/人脸签到系统-完整设计文档.md)；[第一次设计文档](docs/人脸签到系统-第一次设计文档.md)保留为课程提交记录。
+目前已接通前后端、注册录照、登录/注销、公开签到、个人及管理员记录查询，以及管理员删除录入。真实 FRS 调用需要有效 AK/SK、已开通 FRS 服务及人脸库。下一阶段加入活动管理、人脸更换、异步队列与限流，并在 ECS 上完成 HTTPS 部署。团队分工与接口约定见 [完整设计文档](docs/人脸签到系统-完整设计文档.md)；[第一次设计文档](docs/人脸签到系统-第一次设计文档.md)保留为课程提交记录。
 
 请勿提交 AK/SK、真实人脸照片、上传文件或本地数据库。

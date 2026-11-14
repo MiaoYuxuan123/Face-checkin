@@ -8,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from huaweicloudsdkcore.exceptions import exceptions
 
 from backend.main import create_app
 
@@ -15,6 +16,7 @@ from backend.main import create_app
 class FakeFaces:
     def __init__(self):
         self.enrolled = {}
+        self.deleted = []
 
     def enroll(self, photo: bytes, external_id: str) -> str:
         face_id = "face-" + external_id
@@ -24,6 +26,9 @@ class FakeFaces:
     def search(self, photo: bytes):
         face_id = self.enrolled.get(hashlib.sha256(photo).hexdigest())
         return (face_id, 0.99) if face_id else (None, None)
+
+    def delete(self, face_id: str):
+        self.deleted.append(face_id)
 
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"sample-photo"
@@ -75,6 +80,58 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(duplicate.status_code, 409)
         bad = self.client.post("/api/checkins", files={"photo": ("bad.txt", b"not an image", "text/plain")})
         self.assertEqual(bad.status_code, 400)
+
+    def test_photo_without_face_is_not_reported_as_service_failure(self):
+        class NoFaceService:
+            def search(self, photo: bytes):
+                raise exceptions.ClientRequestException(
+                    400, exceptions.SdkError(error_code="FRS.0304", error_msg="No face detected")
+                )
+
+        with TestClient(create_app(db_path=self.db_path, face_service=NoFaceService())) as client:
+            response = client.post("/api/checkins", files={"photo": ("dog.png", PNG, "image/png")})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], "no_face")
+
+    def test_admin_can_delete_enrolled_face_and_local_person(self):
+        service = FakeFaces()
+        with TestClient(create_app(db_path=self.db_path, face_service=service)) as client:
+            for username, photo in (("admin", PNG), ("student", PNG + b"student")):
+                response = client.post("/api/register", data={
+                    "username": username, "full_name": username, "student_id": username,
+                    "password": "secure-password"
+                }, files={"photo": ("face.png", photo, "image/png")})
+                self.assertEqual(response.status_code, 201)
+            client.post("/api/login", json={"username": "student", "password": "secure-password"})
+            self.assertEqual(client.delete("/api/admin/users/student").status_code, 403)
+            with closing(sqlite3.connect(self.db_path)) as db:
+                db.execute("UPDATE users SET is_admin=1 WHERE username='admin'")
+                db.commit()
+            client.post("/api/login", json={"username": "admin", "password": "secure-password"})
+            self.assertEqual(client.delete("/api/admin/users/missing").status_code, 404)
+            with closing(sqlite3.connect(self.db_path)) as db:
+                student_face_id = db.execute("SELECT face_id FROM users WHERE username='student'").fetchone()[0]
+            result = client.delete("/api/admin/users/student")
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(service.deleted, [student_face_id])
+            self.assertEqual([u["username"] for u in client.get("/api/admin/users").json()["users"]], ["admin"])
+
+    def test_failed_cloud_deletion_keeps_local_person(self):
+        class FailingFaces(FakeFaces):
+            def delete(self, face_id: str):
+                raise RuntimeError("cloud unavailable")
+
+        with TestClient(create_app(db_path=self.db_path, face_service=FailingFaces())) as client:
+            client.post("/api/register", data={
+                "username": "admin", "full_name": "管理员", "student_id": "A001",
+                "password": "secure-password"
+            }, files={"photo": ("face.png", PNG, "image/png")})
+            with closing(sqlite3.connect(self.db_path)) as db:
+                db.execute("UPDATE users SET is_admin=1 WHERE username='admin'")
+                db.commit()
+            client.post("/api/login", json={"username": "admin", "password": "secure-password"})
+            self.assertEqual(client.delete("/api/admin/users/admin").status_code, 502)
+            self.assertEqual(len(client.get("/api/admin/users").json()["users"]), 1)
 
     def test_admin_records_require_admin_role(self):
         self.client.post("/api/register", data={

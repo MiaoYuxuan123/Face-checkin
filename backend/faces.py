@@ -10,6 +10,7 @@ from huaweicloudsdkfrs.v2 import (
     AddFacesByFileRequestBody,
     CreateFaceSetReq,
     CreateFaceSetRequest,
+    DeleteFaceByFaceIdRequest,
     DetectFaceByFileRequest,
     DetectFaceByFileRequestBody,
     FrsClient,
@@ -53,6 +54,12 @@ class HuaweiFaces:
         request = CreateFaceSetRequest()
         request.body = CreateFaceSetReq(face_set_name=self.face_set_name)
         return self.client.create_face_set(request)
+
+    def delete(self, face_id: str):
+        request = DeleteFaceByFaceIdRequest(face_set_name=self.face_set_name, face_id=face_id)
+        response = self.client.delete_face_by_face_id(request)
+        if response.face_number != 1:
+            raise RuntimeError("FRS 未确认删除人脸")
 
     def enroll(self, photo: bytes, external_id: str) -> str:
         def operation(file):

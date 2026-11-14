@@ -14,6 +14,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, Response, Uploa
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from huaweicloudsdkcore.exceptions import exceptions
 
 from backend.faces import HuaweiFaces
 
@@ -190,6 +191,10 @@ def create_app(db_path: Path = None, face_service=None) -> FastAPI:
             face_id, similarity = faces().search(image)
         except HTTPException:
             raise
+        except exceptions.ClientRequestException as error:
+            if error.error_code == "FRS.0304":
+                return {"status": "no_face", "message": "照片中未检测到人脸，请上传清晰的正面人脸照片"}
+            raise HTTPException(502, "人脸检索服务暂不可用，请稍后重试") from error
         except Exception as error:
             raise HTTPException(502, "人脸检索服务暂不可用，请稍后重试") from error
         if not face_id:
@@ -238,6 +243,26 @@ def create_app(db_path: Path = None, face_service=None) -> FastAPI:
             rows = db.execute("""SELECT username, full_name, student_id, created_at
                 FROM users ORDER BY id DESC LIMIT 500""").fetchall()
         return {"users": [dict(row) for row in rows]}
+
+    @app.delete("/api/admin/users/{username}")
+    def delete_admin_user(username: str, request: Request):
+        admin = current_user(request)
+        if not admin["is_admin"]:
+            raise HTTPException(403, "需要管理员权限")
+        with database() as db:
+            target = db.execute("SELECT id, face_id FROM users WHERE username=?", (username,)).fetchone()
+            if target is None:
+                raise HTTPException(404, "人员不存在")
+            try:
+                faces().delete(target["face_id"])
+            except HTTPException:
+                raise
+            except Exception as error:
+                raise HTTPException(502, "云端人脸删除失败，本地记录已保留") from error
+            db.execute("DELETE FROM sessions WHERE user_id=?", (target["id"],))
+            db.execute("DELETE FROM checkins WHERE user_id=?", (target["id"],))
+            db.execute("DELETE FROM users WHERE id=?", (target["id"],))
+        return {"status": "deleted", "username": username}
 
     app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
 

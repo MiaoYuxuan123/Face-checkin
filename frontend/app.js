@@ -32,6 +32,10 @@ document.getElementById("checkin-photo").addEventListener("change", event => {
   preview.hidden = false;
 });
 
+document.getElementById("add-enrollment").addEventListener("click", () => {
+  document.querySelector('.tabs button[data-tab="register"]').click();
+});
+
 document.getElementById("checkin-form").addEventListener("submit", async event => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -44,7 +48,7 @@ document.getElementById("checkin-form").addEventListener("submit", async event =
         : data.status === "already_checked_in"
           ? `今天已签到：${data.full_name}，${data.checked_at}`
           : data.message;
-      show("checkin-result", message, data.status === "unregistered");
+      show("checkin-result", message, data.status === "unregistered" || data.status === "no_face");
     } catch (error) { show("checkin-result", error.message, true); }
   });
 });
@@ -74,7 +78,25 @@ async function refreshAccount() {
     adminArea.hidden = !user.is_admin;
     if (user.is_admin) {
       const users = await api("/api/admin/users");
-      renderRows("admin-users", users.users, item => [item.full_name, item.student_id]);
+      renderRows("admin-users", users.users, item => [item.full_name, item.student_id], item => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "delete-button";
+        button.textContent = "删除录入";
+        button.addEventListener("click", async () => {
+          if (!window.confirm(`确定删除 ${item.full_name}（${item.student_id}）的人脸录入、账号和签到记录吗？此操作无法撤销。`)) return;
+          button.disabled = true;
+          try {
+            await api(`/api/admin/users/${encodeURIComponent(item.username)}`, { method: "DELETE" });
+            show("account-result", `已删除 ${item.full_name} 的人脸录入和本地记录`);
+            await refreshAccount();
+          } catch (error) {
+            show("account-result", error.message, true);
+            button.disabled = false;
+          }
+        });
+        return button;
+      });
       const allRecords = await api("/api/admin/records");
       renderRows("admin-records", allRecords.records, item => [item.full_name, item.checked_at]);
     }
@@ -84,7 +106,7 @@ async function refreshAccount() {
   }
 }
 
-function renderRows(id, items, parts) {
+function renderRows(id, items, parts, action) {
     const list = document.getElementById(id);
     list.replaceChildren();
     if (!items.length) { list.textContent = "暂无记录"; return; }
@@ -97,6 +119,7 @@ function renderRows(id, items, parts) {
       const time = document.createElement("strong");
       time.textContent = right;
       item.append(date, time);
+      if (action) item.append(action(record));
       list.append(item);
     });
 }
