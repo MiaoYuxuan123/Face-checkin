@@ -24,7 +24,7 @@ cd D:\Codes\26autumn\CloudComputation\face-checkin
 
 当前电脑已经有 `.venv` 和依赖。队友首次克隆项目时需先执行 `python -m venv .venv`、`.\.venv\Scripts\python.exe -m pip install -r requirements.txt`，并创建自己的 `config.local.ini`。
 
-`backend.setup_frs` 只需对新的人脸库执行一次。如果该人脸库已存在，跳过此命令。浏览器打开 `http://127.0.0.1:8000`。在注册页面填写信息并上传单人照片；注册成功后可以登录、注销。签到页面无需登录，已登记照片应返回成功或已签到，未登记照片应返回未找到人员。登记照会临时写到 `data/private/` 供 SDK 上传，调用结束即删除；数据库保留 FRS 人脸 ID，不保存原图。
+先在华为云 FRS 控制台、与配置一致的 `cn-north-4` 区域开通“人脸检测 V2”和“人脸搜索 V2”；创建人脸库以人脸搜索服务已开通为前提。`backend.setup_frs` 只需对新的人脸库执行一次；如果人脸库已存在，脚本会提示并继续使用。浏览器打开 `http://127.0.0.1:8000`。在注册页面填写信息并上传单人照片；注册成功后可以登录、注销。签到页面无需登录，已登记照片应返回成功或已签到，未登记照片应返回未找到人员。登记照会临时写到 `data/private/` 供 SDK 上传，调用结束即删除；数据库保留 FRS 人脸 ID，不保存原图。
 
 需要在手机上测试时，服务器必须能被手机访问；公网部署时配置 HTTPS 和 `$env:COOKIE_SECURE = "1"`。直接用 `--host 0.0.0.0` 仅用于受控局域网开发，公网应放在 Nginx 后面并配置安全组。
 
