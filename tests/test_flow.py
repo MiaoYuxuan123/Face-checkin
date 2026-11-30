@@ -3,6 +3,7 @@
 import hashlib
 import sqlite3
 import tempfile
+import threading
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 from huaweicloudsdkcore.exceptions import exceptions
 
 from backend.main import create_app
+from backend.concurrency import BoundedWorkerPool
 
 
 class FakeFaces:
@@ -132,6 +134,41 @@ class FlowTest(unittest.TestCase):
             client.post("/api/login", json={"username": "admin", "password": "secure-password"})
             self.assertEqual(client.delete("/api/admin/users/admin").status_code, 502)
             self.assertEqual(len(client.get("/api/admin/users").json()["users"]), 1)
+
+    def test_checkin_rejects_full_face_queue(self):
+        pool = BoundedWorkerPool(workers=1, backlog=0)
+        started = threading.Event()
+        release = threading.Event()
+        thread = threading.Thread(target=lambda: pool.run(lambda: (started.set(), release.wait(3))))
+        thread.start()
+        self.assertTrue(started.wait(2))
+        try:
+            with TestClient(create_app(db_path=self.db_path, face_service=FakeFaces(), face_pool=pool)) as client:
+                response = client.post("/api/checkins", files={"photo": ("face.png", PNG, "image/png")})
+            self.assertEqual(response.status_code, 429, response.text)
+        finally:
+            release.set()
+            thread.join(3)
+            pool.shutdown()
+
+    def test_checkin_limits_repeated_requests_from_one_ip(self):
+        with TestClient(create_app(db_path=self.db_path, face_service=FakeFaces(), checkin_ip_limit=1)) as client:
+            first = client.post("/api/checkins", files={"photo": ("face.png", PNG, "image/png")})
+            second = client.post("/api/checkins", files={"photo": ("face.png", PNG, "image/png")})
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 429)
+
+    def test_cloud_throttling_is_reported_as_retryable(self):
+        class ThrottledFaces(FakeFaces):
+            def search(self, photo: bytes):
+                raise exceptions.ClientRequestException(
+                    400, exceptions.SdkError(error_code="FRS.0033", error_msg="throttled")
+                )
+
+        with TestClient(create_app(db_path=self.db_path, face_service=ThrottledFaces())) as client:
+            response = client.post("/api/checkins", files={"photo": ("face.png", PNG, "image/png")})
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.headers["Retry-After"], "3")
 
     def test_admin_records_require_admin_role(self):
         self.client.post("/api/register", data={

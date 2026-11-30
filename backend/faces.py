@@ -1,10 +1,13 @@
 """Huawei Cloud FRS adapter; all face processing stays in the cloud service."""
 
+import os
 import tempfile
+import time
 from pathlib import Path
 
 from huaweicloudsdkcore.auth.credentials import BasicCredentials
 from huaweicloudsdkcore.http.formdata import FormFile
+from huaweicloudsdkcore.exceptions import exceptions
 from huaweicloudsdkfrs.v2 import (
     AddFacesByFileRequest,
     AddFacesByFileRequestBody,
@@ -23,7 +26,7 @@ from backend.config import load_frs_settings
 
 
 class HuaweiFaces:
-    def __init__(self, face_set_name=None, temp_dir=None):
+    def __init__(self, face_set_name=None, temp_dir=None, limiter=None):
         settings = load_frs_settings()
         self.face_set_name = face_set_name or settings["face_set"]
         self.temp_dir = Path(temp_dir or "data/private")
@@ -34,6 +37,8 @@ class HuaweiFaces:
             raise RuntimeError("请在 config.local.ini 中填写华为云 AK/SK，或设置同名环境变量")
         self.match_threshold = settings["match_threshold"]
         self.match_min_gap = settings["match_min_gap"]
+        self.limiter = limiter
+        self.frs_qps = int(os.getenv("FRS_QPS", "8"))
         self.client = (
             FrsClient.new_builder(FrsClient)
             .with_credentials(BasicCredentials(ak, sk))
@@ -53,11 +58,24 @@ class HuaweiFaces:
     def create_face_set(self):
         request = CreateFaceSetRequest()
         request.body = CreateFaceSetReq(face_set_name=self.face_set_name)
-        return self.client.create_face_set(request)
+        return self._call(self.client.create_face_set, request)
+
+    def _call(self, method, request, file=None):
+        for attempt in range(3):
+            if file is not None:
+                file.seek(0)
+            if self.limiter is not None:
+                self.limiter.wait_turn("frs", getattr(self, "frs_qps", 8), 1)
+            try:
+                return method(request)
+            except exceptions.ClientRequestException as error:
+                if error.error_code != "FRS.0033" or attempt == 2:
+                    raise
+                time.sleep(0.25 * 2 ** attempt)
 
     def delete(self, face_id: str):
         request = DeleteFaceByFaceIdRequest(face_set_name=self.face_set_name, face_id=face_id)
-        response = self.client.delete_face_by_face_id(request)
+        response = self._call(self.client.delete_face_by_face_id, request)
         if response.face_number != 1:
             raise RuntimeError("FRS 未确认删除人脸")
 
@@ -65,7 +83,7 @@ class HuaweiFaces:
         def operation(file):
             detect = DetectFaceByFileRequest()
             detect.body = DetectFaceByFileRequestBody(image_file=FormFile(file))
-            found = self.client.detect_face_by_file(detect)
+            found = self._call(self.client.detect_face_by_file, detect, file)
             if len(found.faces or []) != 1:
                 raise ValueError("登记照必须恰好包含一张清晰人脸")
             file.seek(0)
@@ -74,7 +92,7 @@ class HuaweiFaces:
             request.body = AddFacesByFileRequestBody(
                 image_file=FormFile(file), external_image_id=external_id, single=True
             )
-            response = self.client.add_faces_by_file(request)
+            response = self._call(self.client.add_faces_by_file, request, file)
             faces = response.faces or []
             if len(faces) != 1 or not faces[0].face_id:
                 raise RuntimeError("FRS 未返回有效的人脸 ID")
@@ -87,7 +105,7 @@ class HuaweiFaces:
             request = SearchFaceByFileRequest()
             request.face_set_name = self.face_set_name
             request.body = SearchFaceByFileRequestBody(image_file=FormFile(file), top_n=2)
-            response = self.client.search_face_by_file(request)
+            response = self._call(self.client.search_face_by_file, request, file)
             faces = response.faces or []
             if not faces:
                 return None, None

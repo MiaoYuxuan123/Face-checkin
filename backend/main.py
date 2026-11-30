@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from huaweicloudsdkcore.exceptions import exceptions
 
 from backend.faces import HuaweiFaces
+from backend.concurrency import BoundedWorkerPool, QueueFull, RateLimitExceeded, SQLiteRollingLimiter
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -58,7 +59,7 @@ class LoginBody(BaseModel):
     password: str
 
 
-def create_app(db_path: Path = None, face_service=None) -> FastAPI:
+def create_app(db_path: Path = None, face_service=None, face_pool=None, checkin_ip_limit=None) -> FastAPI:
     app = FastAPI(title="人脸签到系统")
     db_path = Path(db_path or os.getenv("CHECKIN_DB", ROOT / "data/private/checkin.sqlite3"))
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -100,11 +101,32 @@ def create_app(db_path: Path = None, face_service=None) -> FastAPI:
         if "is_admin" not in columns:
             db.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0")
 
+    limiter = SQLiteRollingLimiter(db_path)
+    owned_pool = face_pool is None
+    face_pool = face_pool or BoundedWorkerPool(
+        workers=int(os.getenv("FACE_WORKERS", "2")), backlog=int(os.getenv("FACE_BACKLOG", "8"))
+    )
+    if owned_pool:
+        app.router.on_shutdown.append(face_pool.shutdown)
+    checkin_ip_limit = checkin_ip_limit or int(os.getenv("CHECKIN_IP_LIMIT", "12"))
+
+    def face_work(operation):
+        try:
+            return face_pool.run(operation)
+        except QueueFull as error:
+            raise HTTPException(429, "当前签到请求较多，请稍后重试", headers={"Retry-After": "3"}) from error
+        except RateLimitExceeded as error:
+            raise HTTPException(429, "人脸服务繁忙，请稍后重试", headers={"Retry-After": "3"}) from error
+        except exceptions.ClientRequestException as error:
+            if error.error_code == "FRS.0033":
+                raise HTTPException(429, "人脸服务繁忙，请稍后重试", headers={"Retry-After": "3"}) from error
+            raise
+
     def faces():
         if face_service is not None:
             return face_service
         try:
-            return HuaweiFaces(temp_dir=ROOT / "data/private")
+            return HuaweiFaces(temp_dir=ROOT / "data/private", limiter=limiter)
         except RuntimeError as error:
             raise HTTPException(503, str(error)) from error
 
@@ -140,7 +162,7 @@ def create_app(db_path: Path = None, face_service=None) -> FastAPI:
             raise HTTPException(409, "用户名或学号已登记")
         external_id = uuid4().hex
         try:
-            face_id = faces().enroll(image, external_id)
+            face_id = face_work(lambda: faces().enroll(image, external_id))
         except HTTPException:
             raise
         except ValueError as error:
@@ -185,10 +207,14 @@ def create_app(db_path: Path = None, face_service=None) -> FastAPI:
         return current_user(request)
 
     @app.post("/api/checkins")
-    def checkin(photo: UploadFile = File()):
+    def checkin(request: Request, photo: UploadFile = File()):
         image = validate_photo(photo)
+        client_ip = request.client.host if request.client else "unknown"
+        ip_key = "checkin:" + hashlib.sha256(client_ip.encode()).hexdigest()
+        if not limiter.try_acquire(ip_key, checkin_ip_limit, 60):
+            raise HTTPException(429, "提交过于频繁，请一分钟后重试", headers={"Retry-After": "60"})
         try:
-            face_id, similarity = faces().search(image)
+            face_id, similarity = face_work(lambda: faces().search(image))
         except HTTPException:
             raise
         except exceptions.ClientRequestException as error:
@@ -254,7 +280,7 @@ def create_app(db_path: Path = None, face_service=None) -> FastAPI:
             if target is None:
                 raise HTTPException(404, "人员不存在")
             try:
-                faces().delete(target["face_id"])
+                face_work(lambda: faces().delete(target["face_id"]))
             except HTTPException:
                 raise
             except Exception as error:
