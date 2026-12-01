@@ -15,7 +15,7 @@ async function api(path, options = {}) {
   const response = await fetch(path, { credentials: "same-origin", ...options });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const fallback = response.status === 413 ? "照片不能超过 2 MB" : "请求失败，请稍后重试";
+    const fallback = response.status === 413 ? "照片不能超过 5 MB" : "请求失败，请稍后重试";
     const error = new Error(typeof body.detail === "string" ? body.detail : fallback);
     error.status = response.status;
     throw error;

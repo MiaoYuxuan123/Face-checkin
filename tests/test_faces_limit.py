@@ -48,7 +48,7 @@ class HuaweiRateLimitTest(unittest.TestCase):
             self.assertEqual(service.enroll(PNG, "image-1"), "face-1")
             self.assertEqual(service.search(PNG)[0], "face-1")
             service.delete("face-1")
-            self.assertEqual(service.limiter.calls, [("frs", 8, 1)] * 4)
+            self.assertEqual(service.limiter.calls, [("frs", 8, 1)] * 5)
 
     def test_fr_slowdown_retries_only_a_bounded_number_of_times(self):
         service = HuaweiFaces.__new__(HuaweiFaces)

@@ -18,18 +18,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from huaweicloudsdkcore.exceptions import exceptions
 
-<<<<<<< HEAD
-from backend.faces import HuaweiFaces
-from backend.concurrency import BoundedWorkerPool, QueueFull, RateLimitExceeded, SQLiteRollingLimiter
-=======
 from backend.faces import FaceServiceBusy, HuaweiFaces, InvalidFacePhoto
->>>>>>> d19d9fc087b7b31920821041a1776fc8584ca0c0
+from backend.concurrency import BoundedWorkerPool, QueueFull, RateLimitExceeded, SQLiteRollingLimiter
 
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "frontend"
 CN_TIME = timezone(timedelta(hours=8))
-MAX_PHOTO_BYTES = 2 * 1024 * 1024
+MAX_PHOTO_BYTES = 5 * 1024 * 1024
 logger = logging.getLogger(__name__)
 
 
@@ -55,7 +51,7 @@ def verify_password(password: str, stored: str):
 def validate_photo(upload: UploadFile) -> bytes:
     photo = upload.file.read(MAX_PHOTO_BYTES + 1)
     if len(photo) > MAX_PHOTO_BYTES:
-        raise HTTPException(413, "照片不能超过 2 MB")
+        raise HTTPException(413, "照片不能超过 5 MB")
     if photo.startswith(b"\xff\xd8\xff") or photo.startswith(b"\x89PNG\r\n\x1a\n"):
         return photo
     raise HTTPException(400, "请上传 JPG 或 PNG 人脸照片")
@@ -66,11 +62,7 @@ class LoginBody(BaseModel):
     password: str
 
 
-<<<<<<< HEAD
-def create_app(db_path: Path = None, face_service=None, face_pool=None, checkin_ip_limit=None) -> FastAPI:
-=======
-def create_app(db_path: Path = None, face_service=None, *, demo_mode=False) -> FastAPI:
->>>>>>> d19d9fc087b7b31920821041a1776fc8584ca0c0
+def create_app(db_path: Path = None, face_service=None, face_pool=None, checkin_ip_limit=None, *, demo_mode=False) -> FastAPI:
     app = FastAPI(title="人脸签到系统")
     db_path = Path(db_path or os.getenv("CHECKIN_DB", ROOT / "data/private/checkin.sqlite3"))
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -146,21 +138,19 @@ def create_app(db_path: Path = None, face_service=None, *, demo_mode=False) -> F
         if face_service is not None:
             return face_service
         try:
-<<<<<<< HEAD
-            return HuaweiFaces(temp_dir=ROOT / "data/private", limiter=limiter)
-=======
-            return HuaweiFaces(temp_dir=db_path.parent)
->>>>>>> d19d9fc087b7b31920821041a1776fc8584ca0c0
+            return HuaweiFaces(temp_dir=db_path.parent, limiter=limiter)
         except RuntimeError as error:
             raise HTTPException(503, str(error)) from error
 
     @contextmanager
-    def face_operation(failure_message):
+    def face_operation(failure_message, *, allow_invalid=False):
         if not face_slots.acquire(blocking=False):
             raise HTTPException(503, "当前请求较多，请稍后重试", headers={"Retry-After": "2"})
         try:
             yield faces()
         except InvalidFacePhoto as error:
+            if allow_invalid:
+                raise
             raise HTTPException(400, str(error)) from error
         except FaceServiceBusy as error:
             raise HTTPException(503, "人脸服务繁忙，请稍后重试", headers={"Retry-After": "2"}) from error
@@ -221,26 +211,8 @@ def create_app(db_path: Path = None, face_service=None, *, demo_mode=False) -> F
         if existing:
             raise HTTPException(409, "用户名或学号已登记")
         external_id = uuid4().hex
-<<<<<<< HEAD
-        try:
-            face_id = face_work(lambda: faces().enroll(image, external_id))
-        except HTTPException:
-            raise
-        except ValueError as error:
-            raise HTTPException(400, str(error)) from error
-        except Exception as error:
-            raise HTTPException(502, "人脸录入服务暂不可用，请稍后重试") from error
-        try:
-            with database() as db:
-                db.execute("""INSERT INTO users
-                    (username, full_name, student_id, password_hash, face_id, external_image_id, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                    (username, full_name, student_id, password_hash(password), face_id, external_id, timestamp()))
-        except sqlite3.IntegrityError as error:
-            raise HTTPException(409, "用户名或学号已登记") from error
-=======
         with face_operation("人脸录入暂未完成，请稍后重试") as service:
-            face_id = service.enroll(image, external_id)
+            face_id = face_work(lambda: service.enroll(image, external_id))
             try:
                 with database() as db:
                     db.execute("""INSERT INTO users
@@ -252,7 +224,6 @@ def create_app(db_path: Path = None, face_service=None, *, demo_mode=False) -> F
                 if isinstance(error, sqlite3.IntegrityError):
                     raise HTTPException(409, "用户名或学号已登记") from error
                 raise
->>>>>>> d19d9fc087b7b31920821041a1776fc8584ca0c0
         return {"username": username, "full_name": full_name, "student_id": student_id, "face_enrolled": True}
 
     @app.post("/api/login")
@@ -290,23 +261,11 @@ def create_app(db_path: Path = None, face_service=None, *, demo_mode=False) -> F
         if not limiter.try_acquire(ip_key, checkin_ip_limit, 60):
             raise HTTPException(429, "提交过于频繁，请一分钟后重试", headers={"Retry-After": "60"})
         try:
-<<<<<<< HEAD
-            face_id, similarity = face_work(lambda: faces().search(image))
-        except HTTPException:
-            raise
-        except exceptions.ClientRequestException as error:
-            if error.error_code == "FRS.0304":
-                return {"status": "no_face", "message": "照片中未检测到人脸，请上传清晰的正面人脸照片"}
-            raise HTTPException(502, "人脸检索服务暂不可用，请稍后重试") from error
-        except Exception as error:
-            raise HTTPException(502, "人脸检索服务暂不可用，请稍后重试") from error
-=======
-            with face_operation("人脸检索服务暂不可用，请稍后重试") as service:
-                face_id, similarity = service.search(image)
+            with face_operation("人脸检索服务暂不可用，请稍后重试", allow_invalid=True) as service:
+                face_id, similarity = face_work(lambda: service.search(image))
         except InvalidFacePhoto as error:
             return {"status": "no_face", "message": str(error)}
         unmatched = {"status": "unregistered", "message": "未找到已登记人员，请联系管理员"}
->>>>>>> d19d9fc087b7b31920821041a1776fc8584ca0c0
         if not face_id:
             return unmatched
         with database() as db:
@@ -355,21 +314,6 @@ def create_app(db_path: Path = None, face_service=None, *, demo_mode=False) -> F
         admin = current_user(request)
         if not admin["is_admin"]:
             raise HTTPException(403, "需要管理员权限")
-<<<<<<< HEAD
-        with database() as db:
-            target = db.execute("SELECT id, face_id FROM users WHERE username=?", (username,)).fetchone()
-            if target is None:
-                raise HTTPException(404, "人员不存在")
-            try:
-                face_work(lambda: faces().delete(target["face_id"]))
-            except HTTPException:
-                raise
-            except Exception as error:
-                raise HTTPException(502, "云端人脸删除失败，本地记录已保留") from error
-            db.execute("DELETE FROM sessions WHERE user_id=?", (target["id"],))
-            db.execute("DELETE FROM checkins WHERE user_id=?", (target["id"],))
-            db.execute("DELETE FROM users WHERE id=?", (target["id"],))
-=======
         with face_operation("云端人脸删除失败，本地记录已保留") as service, photo_changes:
             with database() as db:
                 target = db.execute("SELECT id, face_id, face_enrolled FROM users WHERE username=?", (username,)).fetchone()
@@ -377,14 +321,13 @@ def create_app(db_path: Path = None, face_service=None, *, demo_mode=False) -> F
                     raise HTTPException(404, "人员不存在")
                 pending = db.execute("SELECT face_id FROM pending_face_deletions WHERE user_id=?", (target["id"],)).fetchall()
                 for row in pending:
-                    service.delete(row["face_id"])
+                    face_work(lambda face_id=row["face_id"]: service.delete(face_id))
                 if target["face_enrolled"]:
-                    service.delete(target["face_id"])
+                    face_work(lambda: service.delete(target["face_id"]))
                 db.execute("DELETE FROM pending_face_deletions WHERE user_id=?", (target["id"],))
                 db.execute("DELETE FROM sessions WHERE user_id=?", (target["id"],))
                 db.execute("DELETE FROM checkins WHERE user_id=?", (target["id"],))
                 db.execute("DELETE FROM users WHERE id=?", (target["id"],))
->>>>>>> d19d9fc087b7b31920821041a1776fc8584ca0c0
         return {"status": "deleted", "username": username}
     def update_face(user_id, image=None, *, cleanup_only=False):
         with face_operation("照片库更新未完成，请稍后重试") as service, photo_changes:
@@ -397,7 +340,7 @@ def create_app(db_path: Path = None, face_service=None, *, demo_mode=False) -> F
                 external_id = new_face = None
             else:
                 external_id = uuid4().hex
-                new_face = service.enroll(image, external_id)
+                new_face = face_work(lambda: service.enroll(image, external_id))
             try:
                 with database() as db:
                     if new_face:

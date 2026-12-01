@@ -12,6 +12,19 @@ docs/          设计文档
 data/private/   本地数据库与临时照片（自动创建，不进入 Git）
 ```
 
+## 快速启动与重启（Git Bash）
+
+已安装依赖并配置好 `config.local.ini` 后，复制这段命令启动正式服务：
+
+```bash
+cd /d/Codes/26autumn/CloudComputation/face-checkin
+./.venv/Scripts/python.exe -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --workers 1
+```
+
+- **打开页面**：电脑访问 <http://127.0.0.1:8000>。手机与电脑在同一可互访的网络中时，使用 `http://电脑的局域网IP:8000`。
+- **停止服务**：回到正在运行 Uvicorn 的终端，按 `Ctrl+C`，等待命令提示符重新出现。
+- **重启服务**：停止后，在同一终端按 `↑` 调出上一条启动命令，再按 `Enter`。看到 `Application startup complete` 后刷新浏览器。
+
 ## 本地演示
 
 在项目根目录运行以下命令（PowerShell）。
@@ -22,7 +35,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m backend.demo
 ```
 
-打开 `http://127.0.0.1:8000`，准备两张不同的 JPG 或 PNG，每张小于 2 MB。
+打开 `http://127.0.0.1:8000`，准备两张不同的 JPG 或 PNG，每张不超过 5 MB。
 
 1. 在“注册”页填写资料并上传第一张图片，确认出现录入成功提示。
 2. 在“签到”页提交同一文件，查看签到时间。再次提交显示今天已签到。
@@ -48,7 +61,7 @@ $env:FRS_FACE_SET = "class_checkin"
 
 `backend.setup_frs` 只需对新的人脸库执行一次。如果该人脸库已存在，跳过此命令。可设置 `FRS_PROJECT_ID` 指定区域项目。登记照和签到照均需恰好包含一张清晰人脸。照片在 SDK 调用期间暂存，调用结束即删除。SQLite 默认位于 `data/private/checkin.sqlite3`。
 
-公网部署时，在 ECS 上绑定弹性公网 IP，由 Nginx 在 443 端口终止 HTTPS 并转发至 `127.0.0.1:8000`。设置 `COOKIE_SECURE=1`，将 Nginx 的 `client_max_body_size` 设为 `3m` 以容纳 2 MB 照片及表单字段。手机访问证书覆盖的公网域名或 IP，使用“拍照”或“从相册选取”上传。
+公网部署时，在 ECS 上绑定弹性公网 IP，由 Nginx 在 443 端口终止 HTTPS 并转发至 `127.0.0.1:8000`。设置 `COOKIE_SECURE=1`，将 Nginx 的 `client_max_body_size` 设为 `6m` 以容纳 5 MB 照片及表单字段。手机访问证书覆盖的公网域名或 IP，使用“拍照”或“从相册选取”上传。
 
 单进程最多并行处理 4 个识别相关请求，FRS 调用按每秒约 8 次均匀发出。并发槽位已满或 FRS 限流时返回 HTTP 503，页面提示稍后重试。SQLite 以用户和北京时间日期去重。多个实例需要共享限速器。
 
@@ -70,15 +83,8 @@ $env:FRS_FACE_SET = "class_checkin"
 .\.venv\Scripts\python.exe -c "import os,sqlite3; from pathlib import Path; p=Path(os.getenv('CHECKIN_DB','data/private/checkin.sqlite3')).resolve(); c=sqlite3.connect(p.as_uri()+'?mode=ro',uri=True); print('users=',c.execute('SELECT count(*) FROM users').fetchone()[0]); print('checkins=',c.execute('SELECT count(*) FROM checkins').fetchone()[0]); c.close()"
 ```
 
-<<<<<<< HEAD
-## 当前范围与下一步
+## 并发保护
 
-目前已接通前后端、注册录照、登录/注销、公开签到、个人及管理员记录查询，以及管理员删除录入。真实 FRS 调用需要有效 AK/SK、已开通 FRS 服务及人脸库。签到请求现在有基础的高峰保护：默认每个来源 IP 每分钟最多 12 次、2 个固定人脸处理线程及 8 个等待位置；队列满或限流时返回 HTTP 429。每次 FRS SDK 调用使用 SQLite 共享计数器限制在每秒 8 次；`FRS.0033` 最多重试两次。可分别用 `CHECKIN_IP_LIMIT`、`FACE_WORKERS`、`FACE_BACKLOG`、`FRS_QPS` 环境变量调整。这个方案适合单台 ECS；等待队列在进程内，重启会丢失等待中的请求，跨多台服务器需升级为 Redis 等共享队列并重新压测。
+签到接口按来源 IP 限流，默认每分钟 12 次；人脸处理使用 2 个工作线程和 8 个等待位置，满载时返回 HTTP 429。FRS 调用通过 SQLite 共享计数器控制为每秒 8 次，遇到服务限流最多重试两次。可通过 `CHECKIN_IP_LIMIT`、`FACE_WORKERS`、`FACE_BACKLOG`、`FRS_QPS` 调整。离线演示运行 `.\.venv\Scripts\python.exe -m backend.benchmark_local`。
 
-离线并发演示（只用模拟 FRS，不消耗云端配额）：`.\.venv\Scripts\python.exe -m backend.benchmark_local`。输出 1、10、30、50 个同时上传的状态码分布与 P95 时延。若部署在 Nginx 后，需配置可信代理客户端 IP 转发，否则所有手机会共享一个来源 IP 的限额。
-
-下一阶段加入活动管理、人脸更换、真实 FRS 压测，并在 ECS 上完成 HTTPS 部署。团队分工与接口约定见 [完整设计文档](docs/人脸签到系统-完整设计文档.md)；[第一次设计文档](docs/人脸签到系统-第一次设计文档.md)保留为课程提交记录。
-
-=======
->>>>>>> d19d9fc087b7b31920821041a1776fc8584ca0c0
 请勿提交 AK/SK、真实人脸照片、上传文件或本地数据库。
